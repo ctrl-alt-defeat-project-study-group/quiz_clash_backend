@@ -22,6 +22,12 @@ from app.schemas.quiz import (
     QuizSummaryResponse,
     QuizUpdate,
 )
+from app.services.credits import (
+    calculate_quiz_coin_cost,
+    ensure_sufficient_coins,
+    normalize_difficulty,
+    spend_coins,
+)
 from app.services.llm_quiz_generator import LLMQuizGenerator
 from app.services.parser import FileParser
 from app.services.quiz_generator import QuizGenerator
@@ -112,6 +118,7 @@ def create_quiz_from_file(
     use_llm: bool = Form(False),
     use_web_search: bool = Form(True),
     question_count: Optional[int] = Form(None),
+    difficulty: Optional[str] = Form(None),
     language: Optional[str] = Form(None),
     accept_language: Optional[str] = Header(default=None, alias="Accept-Language"),
     current_user: User = Depends(get_current_user),
@@ -144,12 +151,22 @@ def create_quiz_from_file(
     )
     quiz_category = category.strip() if category and category.strip() else None
 
-    if use_llm:
-        user_settings = (
-            db.query(UserSettings)
-            .filter(UserSettings.user_id == current_user.id)
-            .first()
+    user_settings = (
+        db.query(UserSettings)
+        .filter(UserSettings.user_id == current_user.id)
+        .first()
+    )
+    effective_difficulty = normalize_difficulty(
+        difficulty
+        if difficulty and difficulty.strip()
+        else (
+            user_settings.difficulty
+            if user_settings is not None and user_settings.difficulty
+            else "Mixed"
         )
+    )
+
+    if use_llm:
         if question_count is not None:
             effective_count = question_count
         elif (
@@ -163,7 +180,7 @@ def create_quiz_from_file(
         raw_text = FileParser.extract_raw_text(file)
         source_content = (
             f"mode=llm\nweb={use_web_search}\nlang={resolved_lang}\n"
-            f"count={effective_count}\n{raw_text}"
+            f"diff={effective_difficulty}\ncount={effective_count}\n{raw_text}"
         )
         source_hash = hashlib.sha256(source_content.encode("utf-8")).hexdigest()
 
@@ -182,18 +199,20 @@ def create_quiz_from_file(
             if len(existing_quiz.questions) == effective_count:
                 return format_quiz_response(existing_quiz, include_correct=False)
 
+        cost_info = calculate_quiz_coin_cost(
+            question_count=effective_count,
+            difficulty=effective_difficulty,
+            text_chars=len(raw_text),
+        )
+        ensure_sufficient_coins(current_user, cost_info["total_cost"])
+
         enforce_llm_rate_limit(current_user.id)
 
-        difficulty = (
-            user_settings.difficulty
-            if user_settings is not None and user_settings.difficulty
-            else "Mixed"
-        )
         questions_data = LLMQuizGenerator.generate_from_text(
             raw_text=raw_text,
             question_count=effective_count,
             language=resolved_lang,
-            difficulty=difficulty,
+            difficulty=effective_difficulty,
             use_web_search=use_web_search,
         )
         QuizGenerator.validate_questions(questions_data)
@@ -202,9 +221,8 @@ def create_quiz_from_file(
         terms_definitions = FileParser.parse_file(file)
 
         # Run duplicate detection before generation while honoring title, category, language, and question_count
-        source_content = f"lang={resolved_lang}\n" + "\n".join(
-            f"{t}:{d}" for t, d in terms_definitions
-        )
+        joined_text = "\n".join(f"{t}:{d}" for t, d in terms_definitions)
+        source_content = f"lang={resolved_lang}\ndiff={effective_difficulty}\n" + joined_text
         source_hash = hashlib.sha256(source_content.encode("utf-8")).hexdigest()
 
         existing_quizzes = (
@@ -222,6 +240,18 @@ def create_quiz_from_file(
             if question_count is None or len(existing_quiz.questions) == question_count:
                 return format_quiz_response(existing_quiz, include_correct=False)
 
+        estimated_count = (
+            question_count
+            if question_count is not None
+            else max(1, len(terms_definitions))
+        )
+        cost_info = calculate_quiz_coin_cost(
+            question_count=estimated_count,
+            difficulty=effective_difficulty,
+            text_chars=len(joined_text),
+        )
+        ensure_sufficient_coins(current_user, cost_info["total_cost"])
+
         questions_data = QuizGenerator.generate_from_structured(
             terms_definitions,
             question_count,
@@ -229,6 +259,17 @@ def create_quiz_from_file(
         )
         QuizGenerator.validate_questions(questions_data)
         source_type = _detect_source_type(filename)
+
+    spend_coins(
+        db=db,
+        user=current_user,
+        amount=cost_info["total_cost"],
+        description=(
+            f"Generated quiz '{quiz_title}' "
+            f"({len(questions_data)} Qs · {effective_difficulty})"
+        ),
+        kind="quiz_generate",
+    )
 
     now = datetime.now(timezone.utc)
     db_quiz = Quiz(

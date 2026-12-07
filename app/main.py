@@ -17,6 +17,7 @@ from app.api.routes import (
     admin,
     attempts,
     auth,
+    credits,
     exports,
     live,
     quizzes,
@@ -66,6 +67,7 @@ app.include_router(attempts.router, prefix="/api/v1", tags=["attempts"])
 app.include_router(exports.router, prefix="/api/v1", tags=["exports"])
 app.include_router(live.router, prefix="/api/v1", tags=["live"])
 app.include_router(settings_routes.router, prefix="/api/v1", tags=["settings"])
+app.include_router(credits.router, prefix="/api/v1", tags=["credits"])
 
 
 # Health check endpoint

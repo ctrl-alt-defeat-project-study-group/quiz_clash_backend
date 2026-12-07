@@ -32,7 +32,7 @@ from app.core.security import (
     validate_password_strength,
     verify_password,
 )
-from app.db.models import EmailToken, OAuthAccount, User
+from app.db.models import CreditTransaction, EmailToken, OAuthAccount, User
 from app.db.session import get_db
 from app.schemas.auth import (
     ChangePasswordRequest,
@@ -46,6 +46,7 @@ from app.schemas.auth import (
     UserProfileResponse,
     VerifyEmailRequest,
 )
+from app.services.credits import DEFAULT_STARTING_COINS
 from app.services.mailer import MailerService
 from app.services.oauth import (
     OAuthProviderError,
@@ -196,9 +197,20 @@ def verify_email(
                 display_name=claims["display_name"],
                 role="user",
                 is_active=True,
+                coins=DEFAULT_STARTING_COINS,
                 email_verified_at=now,
             )
             db.add(user)
+            db.flush()
+            db.add(
+                CreditTransaction(
+                    user_id=user.id,
+                    amount=DEFAULT_STARTING_COINS,
+                    balance_after=DEFAULT_STARTING_COINS,
+                    kind="starter",
+                    description=f"Welcome signup bonus (+{DEFAULT_STARTING_COINS:g} coins)",
+                )
+            )
             db.commit()
             clear_pending_registration_cookie(response)
             return {"message": "Email verified successfully."}
@@ -708,10 +720,20 @@ def google_oauth_callback(
                 avatar_url=info.avatar_url,
                 role="user",
                 is_active=True,
+                coins=DEFAULT_STARTING_COINS,
                 email_verified_at=now,
             )
             db.add(user)
             db.flush()
+            db.add(
+                CreditTransaction(
+                    user_id=user.id,
+                    amount=DEFAULT_STARTING_COINS,
+                    balance_after=DEFAULT_STARTING_COINS,
+                    kind="starter",
+                    description=f"Welcome signup bonus (+{DEFAULT_STARTING_COINS:g} coins)",
+                )
+            )
 
         db.add(
             OAuthAccount(

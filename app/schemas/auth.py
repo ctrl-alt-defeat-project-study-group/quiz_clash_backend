@@ -53,6 +53,7 @@ class UserProfileResponse(BaseModel):
     avatar_url: Optional[str] = None
     role: Literal["user", "admin"]
     is_active: bool
+    coins: float = 100.0
     email_verified_at: Optional[datetime] = None
     has_password: bool = True
     oauth_providers: List[str] = Field(default_factory=list)
