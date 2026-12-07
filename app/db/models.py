@@ -1,7 +1,7 @@
 """
 SQLAlchemy database models
 """
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Text, UniqueConstraint
+from sqlalchemy import Column, Float, Integer, String, Boolean, DateTime, ForeignKey, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.db.session import Base
@@ -17,6 +17,7 @@ class User(Base):
     avatar_url = Column(String(500), nullable=True)
     role = Column(String(20), nullable=False, default="user")  # "user" | "admin"
     is_active = Column(Boolean, nullable=False, default=True)
+    coins = Column(Float, nullable=False, default=100.0)
     email_verified_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -55,6 +56,12 @@ class User(Base):
     hosted_rooms = relationship(
         "LiveRoom",
         back_populates="host",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    credit_transactions = relationship(
+        "CreditTransaction",
+        back_populates="user",
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
@@ -328,3 +335,56 @@ class UserSettings(Base):
 
     # Relationships
     user = relationship("User", back_populates="settings")
+
+
+class CreditTransaction(Base):
+    __tablename__ = "credit_transactions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    amount = Column(Float, nullable=False)
+    balance_after = Column(Float, nullable=False)
+    kind = Column(String(32), nullable=False)  # "topup" | "daily_bonus" | "quiz_generate" | "admin_grant"
+    description = Column(String(255), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    # Relationships
+    user = relationship("User", back_populates="credit_transactions")
+
+
+class PaymentRequest(Base):
+    __tablename__ = "payment_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    provider = Column(String(32), nullable=False)  # "kbzpay" | "ayapay" | "uabpay"
+    coins = Column(Float, nullable=False)
+    amount_mmk = Column(Integer, nullable=False)
+    sender_name = Column(String(120), nullable=False)
+    sender_phone = Column(String(40), nullable=False)
+    transaction_id = Column(String(120), unique=True, index=True, nullable=False)
+    receipt_image = Column(Text, nullable=True)  # base64 data URL of payment slip
+    note = Column(String(255), nullable=True)
+    status = Column(String(20), nullable=False, default="pending")  # "pending" | "approved" | "rejected"
+    admin_note = Column(String(255), nullable=True)
+    reviewed_by = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reviewed_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    # Relationships
+    user = relationship("User", foreign_keys=[user_id])
+    reviewer = relationship("User", foreign_keys=[reviewed_by])
